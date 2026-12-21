@@ -1,0 +1,27 @@
+services:
+  apstra-workspace:
+    build: .
+    image: apstra-network-workspace:latest
+    container_name: apstra-workspace
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?Set APP_SECRET_KEY in .env before starting}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      DATABASE_URL: sqlite:////app/data/apstra.db
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+    ports:
+      - "8000:8000"
+    volumes:
+      # Named volume preserves users, sessions, audit trail, and settings
+      # across container recreation and redeployment.
+      - apstra_data:/app/data
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  apstra_data:
+    name: apstra_data

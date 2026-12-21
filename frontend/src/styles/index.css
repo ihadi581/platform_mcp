@@ -1,0 +1,125 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  background-color: #060b14;
+}
+
+body {
+  margin: 0;
+  color: #dce7f3;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #27405c #0a1220;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: #0a1220;
+}
+*::-webkit-scrollbar-thumb {
+  background: #27405c;
+  border-radius: 999px;
+}
+
+@layer components {
+  .panel {
+    @apply rounded-xl border border-white/10 bg-noc-900/80 shadow-lg backdrop-blur;
+  }
+  .panel-header {
+    @apply flex items-center justify-between gap-4 border-b border-white/10 px-5 py-4;
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-medium uppercase tracking-wider text-slate-400;
+  }
+  .input {
+    @apply w-full rounded-lg border border-white/10 bg-noc-950/70 px-3.5 py-2.5 text-sm text-slate-100 placeholder-slate-500 outline-none transition focus:border-accent/60 focus:ring-2 focus:ring-accent/20 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-noc-950 disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .btn-primary {
+    @apply btn bg-accent text-noc-950 shadow-glow hover:bg-accent-soft focus:ring-accent;
+  }
+  .btn-secondary {
+    @apply btn border border-white/15 bg-white/5 text-slate-100 hover:bg-white/10 focus:ring-white/20;
+  }
+  .btn-danger {
+    @apply btn bg-rose-500/90 text-white hover:bg-rose-500 focus:ring-rose-400;
+  }
+  .btn-ghost {
+    @apply btn text-slate-300 hover:bg-white/5 hover:text-white focus:ring-white/10;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide;
+  }
+  .table-head {
+    @apply bg-noc-950/60 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-400;
+  }
+  .link {
+    @apply font-medium text-accent-soft hover:text-accent focus:outline-none focus:underline;
+  }
+}
+
+@keyframes pulse-line {
+  0% {
+    stroke-dashoffset: 240;
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.9;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0.25;
+  }
+}
+
+.network-line {
+  stroke-dasharray: 6 10;
+  animation: pulse-line 9s linear infinite;
+}
+
+@keyframes float-node {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.network-node {
+  animation: float-node 6s ease-in-out infinite;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fade-in {
+  animation: fade-in 0.35s ease-out both;
+}

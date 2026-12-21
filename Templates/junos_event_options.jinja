@@ -1,0 +1,238 @@
+system {
+    configuration-database {
+        ephemeral {
+            instance event-options-config;
+        }
+    }
+    scripts {
+        language python3;
+    }                       
+}
+
+event-options {
+    max-policies 20;
+    {% for interface_name, iface in interfaces.items() %}
+            {% if iface.get('neighbor_interfaces') %}
+                {% for nb in iface.get('neighbor_interfaces') %}
+                    {% if (nb['link_role'] == "external") and 'MPLS' in nb.get('system_tags') and iface.if_type == 'port_channel' or 'F5' in nb.get('system_tags') and iface.if_type == 'port_channel' %}
+    policy "link_{{iface.name}}_to_{{nb['system_hostname']}}_down" {
+        events snmp_trap_link_down;
+        attributes-match {
+            snmp_trap_link_down.interface-name matches {{iface.name}};
+        }
+        then {
+            event-script ephemeral.py {
+                arguments {
+{% set all_vlans = function.get_resource(resources,'vlans')%}
+{%- if all_vlans|length -%} 
+{%-     for get_vlans in all_vlans['groups'] -%}
+{%-      set ns = namespace() -%}
+{%-      set ns.name = "" -%}
+{%-          for vlan_name in get_vlans['label'] -%}
+{%-          set ns.name = ns.name + vlan_name   %}
+{%-          endfor                                                                     -%}
+{%-          set ALL_vlan_info = function.get_resource(resources,ns.name,  'vlans')     -%}
+{%-              for resource  in ALL_vlan_info.resources                               -%}
+{%-                 for intf_tag in resource['assigned_to']                             -%} 
+{%-                      if intf_tag == iface.id and  'integer' in resource.resource_type     -%} 
+{%-                      set vlan_np = resource['value'] -%}
+{%-                      if ns.name.startswith("lte_uplane") or ns.name.startswith("F5_311")%}
+                        cmdnew1 "set interfaces irb.{{vlan_np}} disable";
+                        comment "updating interfaces {{iface.name}} to {{nb['system_hostname']}} down";
+{%-                      endif                                                          -%} 
+{%-                      endif                                                          -%} 
+{%-                  endfor                                                             -%}
+{%              endfor                                                                   %}
+{%      endfor                                                                           %} 
+{%- endif                                                                                %}  
+                }
+            }
+        }
+    }
+    policy "link_{{iface.name}}_to_{{nb['system_hostname']}}_up" { 
+        events snmp_trap_link_up;
+        attributes-match {
+            snmp_trap_link_up.interface-name matches {{iface.name}};
+        }
+        then {
+            event-script ephemeral.py {
+                arguments {
+{% set all_vlans = function.get_resource(resources,'vlans')%}
+{%- if all_vlans|length -%} 
+{%-     for get_vlans in all_vlans['groups'] -%}
+{%-      set ns = namespace() -%}
+{%-      set ns.name = "" -%}
+{%-          for vlan_name in get_vlans['label'] -%}
+{%-          set ns.name = ns.name + vlan_name   -%}
+{%-          endfor                                                                     -%}
+{%-          set ALL_vlan_info = function.get_resource(resources,ns.name,  'vlans')     -%}
+{%-              for resource  in ALL_vlan_info.resources                               -%}
+{%-                 for intf_tag in resource['assigned_to']                             -%} 
+{%-                      if intf_tag == iface.id and  'integer' in resource.resource_type     -%} 
+{%-                      set vlan_np = resource['value'] -%}
+{%                      if ns.name.startswith("lte_uplane") or ns.name.startswith("F5_311")%}
+                        cmdnew1 "delete interfaces irb.{{vlan_np}} disable";
+                        comment "updating interfaces {{iface.name}} to {{nb['system_hostname']}} up";
+{%                      endif                                                            %} 
+{%-                      endif                                                          -%} 
+{%-                  endfor                                                             -%}
+{%              endfor                                                                   %}
+{%      endfor                                                                           %} 
+{%- endif                                                                                %}  
+                }
+            }
+        }
+    }
+ {%              endif %}
+{%          endfor %}
+{%      endif %}
+{% endfor %} 
+
+{%- if property_sets.bgp_vrf_prefix is defined -%}
+{%      for parent_interface, next_hops in function.sorted_dict(property_sets.get('bgp_static_route', {}).get(hostname, {}))  %}
+{%          for static_route in next_hops.values()|sort(attribute='vxlan_id') %}
+{%              if 'lte_uplane' == static_route['vrf_name']  %}
+{% if not static_route['services_io']  %}
+{% continue %}
+    {%                              endif %}
+    policy change_NH_down_{{ static_route.vni_vlans}} {
+        events bfdd_trap_shop_state_down;
+        attributes-match {
+            bfdd_trap_shop_state_down.remote-peer matches {{ static_route['next_hops']|join(', ')}};
+        }
+        then {
+            event-script ephemeral.py {
+                arguments {
+                    cmdnew1 "set policy-options policy-statement change_NH term {{ static_route.vni_vlans}} then next-hop {{ static_route.loopback_ipv4_io}}";
+                    comment "updating configuration from event policy change_NH_10.33.234.194 down";
+                }
+            }
+        }
+    }
+    policy change_NH_up_{{ static_route.vni_vlans}} {
+        events bfdd_trap_shop_state_up;
+        attributes-match {
+            bfdd_trap_shop_state_up.remote-peer matches {{ static_route['next_hops']|join(', ')}};
+        }
+        then {
+            event-script ephemeral.py {
+                arguments {
+                    cmdnew1 "delete policy-options policy-statement change_NH term {{ static_route.vni_vlans}}";
+                    comment "updating configuration from event policy change_NH Up";
+                }
+            }
+        }
+    }
+    policy-statement change_NH {
+        term {{ static_route.vni_vlans}} {
+            from {
+                protocol bgp;
+                route-filter {{static_route.services_io}}/32 exact;
+            }
+            then {
+                accept;
+            }
+        }
+    }
+{%                              endif %}
+{%                          endfor %}
+{%                      endfor %}
+{%-                  endif %}
+{%- if property_sets.event_option is defined -%}
+    {% for interface_name, iface in interfaces.items() %}
+            {% if iface.get('neighbor_interfaces') %}
+                {% for nb in iface.get('neighbor_interfaces') %}
+                    {% if 'F5' in nb.get('system_tags') and iface.if_type == 'port_channel' %}
+                    
+    policy "{{nb['system_hostname']}}_up" {
+        events rpd_bgp_neighbor_state_changed;
+        attributes-match {
+{%- set all_vlans = function.get_resource(resources,'vlans')-%}
+{%- if all_vlans|length -%} 
+{%-     for get_vlans in all_vlans['groups'] -%}
+{%-      set ns = namespace() -%}
+{%-      set ns.name = "" -%}
+{%-          for vlan_name in get_vlans['label'] -%}
+{%-          set ns.name = ns.name + vlan_name   %}
+{%-          endfor                                                                     -%}
+{%-          set ALL_vlan_info = function.get_resource(resources,ns.name,  'vlans')     -%}
+{%-              for resource  in ALL_vlan_info.resources                               -%}
+{%-                 for intf_tag in resource['assigned_to']                             -%} 
+{%-                      if intf_tag == iface.id and  'integer' in resource.resource_type     -%} 
+{%-                      set vlan_np = resource['value'] -%}
+{%-                      if ns.name.startswith("F5_311")%}
+{%-          set get_peers_ipv4s = function.get_resource_value(resources, 'peer_ipv4_address', 'vlans', ns.name) %}             
+                rpd_bgp_neighbor_state_changed.old-state matches Established;
+                rpd_bgp_neighbor_state_changed.peer-name matches {{get_peers_ipv4s|to_ip}};
+{%-                      endif                                                          -%} 
+{%-                      endif                                                          -%} 
+{%-                  endfor                                                             -%}
+{%              endfor                                                                   %}
+{%      endfor                                                                           %} 
+{%- endif                                                                                %}          
+    }
+    then {
+        event-script ephemeral.py {
+        arguments {
+            {%- for details in property_sets.event_option.policies %}
+            {% if nb['system_hostname'] ~ '_up' == details.name %}
+            
+            cmdnew1 "rename firewall family inet filter FBF-F5 term F5-02 from source-prefix-list {{ details.F5_02 }}";
+            cmdnew2 "rename firewall family inet filter FBF-F5 term F5-03 from source-prefix-list {{ details.F5_03 }}";
+            comment "updating configuration from event policy {{ nb['system_hostname'] }}_up";
+            {% endif %}
+            {%- endfor %}
+        }
+    }
+    policy "{{nb['system_hostname']}}_down" {
+        events rpd_bgp_neighbor_state_changed;
+        attributes-match {
+{%- set all_vlans = function.get_resource(resources,'vlans')-%}
+{%- if all_vlans|length -%} 
+{%-     for get_vlans in all_vlans['groups'] -%}
+{%-      set ns = namespace() -%}
+{%-      set ns.name = "" -%}
+{%-          for vlan_name in get_vlans['label'] -%}
+{%-          set ns.name = ns.name + vlan_name   %}
+{%-          endfor                                                                     -%}
+{%-          set ALL_vlan_info = function.get_resource(resources,ns.name,  'vlans')     -%}
+{%-              for resource  in ALL_vlan_info.resources                               -%}
+{%-                 for intf_tag in resource['assigned_to']                             -%} 
+{%-                      if intf_tag == iface.id and  'integer' in resource.resource_type     -%} 
+{%-                      set vlan_np = resource['value'] -%}
+{%-                      if ns.name.startswith("F5_311")%}
+{%-          set get_peers_ipv4s = function.get_resource_value(resources, 'peer_ipv4_address', 'vlans', ns.name) %}             
+                rpd_bgp_neighbor_state_changed.old-state matches active;
+                rpd_bgp_neighbor_state_changed.peer-name matches {{get_peers_ipv4s|to_ip}};
+{%-                      endif                                                          -%} 
+{%-                      endif                                                          -%} 
+{%-                  endfor                                                             -%}
+{%              endfor                                                                   %}
+{%      endfor                                                                           %} 
+{%- endif                                                                                %}  
+    }
+    then {
+        event-script ephemeral.py {
+        arguments {
+            {%- for details in property_sets.event_option.policies %}
+            {% if nb['system_hostname'] ~ '_down' == details.name %}
+            
+            cmdnew1 "rename firewall family inet filter FBF-F5 term F5-02 from source-prefix-list {{ details.F5_02 }}";
+            cmdnew2 "rename firewall family inet filter FBF-F5 term F5-03 from source-prefix-list {{ details.F5_03 }}";
+            comment "updating configuration from event policy {{ nb['system_hostname'] }}_down";
+            {% endif %}
+            {%- endfor %}
+        }
+    }
+{%              endif %}
+{%          endfor %}
+{%      endif %}
+{% endfor %} 
+{%- endif                                                                                %} 
+    event-script {
+        max-datasize 50m;
+        file ephemeral.py {
+            python-script-user appeventip;
+        }
+    }
+}

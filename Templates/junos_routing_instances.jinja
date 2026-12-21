@@ -1,0 +1,288 @@
+{%  set all_vrf = function.get_resource(resources,'vrfs','overlay')%}
+{%  set local_as = function.get_resource_value(resources, 'overlay_asn', 'overlay') %}
+{%  set all_vlans = function.get_resource(resources,'vlans')%}
+{%  set lopback_peer_as = function.get_resource_value(resources, 'loopback-vrf-peer-asn', 'overlay', 'vrfs') %}
+{%  set bfd_multiplier = function.get_resource_value(resources, 'loopback-bfd-multiplier', 'overlay', 'vrfs') %}
+{%  set bfd_minimum = function.get_resource_value(resources, 'loopback-bfd-minimum', 'overlay', 'vrfs') %}
+{%  set loopback_ipv4 = function.get_resource_value(resources, 'ipv4_loopback', 'underlay') %}
+{%  set overlay_asn = local_as %}
+{%- if all_vrf|length -%}
+{%-     for get_vrfs in all_vrf['groups'] -%}
+{%          set vrf_name = get_vrfs['label']|join if get_vrfs['label'] is iterable and get_vrfs['label'] is not string else get_vrfs['label'] %}
+{%          set VRF_loopback = function.get_resource_value(resources, 'ipv4-loopback-vrf', 'overlay', 'vrfs', vrf_name) %}
+{%          set VRF_loopback_ipv6 = function.get_resource_value(resources, 'ipv6-loopback-vrf', 'overlay', 'vrfs', vrf_name) %}
+{%          set VRF_loopback_peer = function.get_resource_value(resources, 'loopback-peer-vrf', 'overlay', 'vrfs', vrf_name) %}
+{%          set VRF_loopback_peer_ipv6 = function.get_resource_value(resources, 'ipv6-loopback-peer-vrf', 'overlay', 'vrfs', vrf_name) %}
+{%          set VRF_id = function.get_resource_value(resources, 'vrf_vxlan_id', 'overlay', 'vrfs', vrf_name) %}
+{%          set dummy_ip = function.get_resource_value(resources, 'vrf-dummy-static', 'overlay', 'vrfs', vrf_name) %}
+{%  if loop.first %}
+routing-instances {
+{%  endif %}
+    {{vrf_name}} {
+        instance-type vrf;
+        interface lo0.{{VRF_id}};
+{%      for get_vlans in all_vlans['groups'] -%}
+{%          if vrf_name == get_vlans.data.vrf_name -%}
+{%              set vlan_name = get_vlans['label']|join if get_vlans['label'] is iterable and get_vlans['label'] is not string else get_vlans['label'] -%}
+{%          set ALL_vlan_info = function.get_resource(resources, vlan_name,  'vlans') -%}
+{%                  for resource  in ALL_vlan_info.resources -%}
+{%                      if resource.get('value') and resource.get('label') == vlan_name -%}
+{%                          if not 'sp-style' in ALL_vlan_info.data.mode_style -%}
+{%          set vlan_id = (resource['value']|int) -%}
+        interface irb.{{ vlan_id }};
+{%                          endif -%}
+{%                      endif -%}
+{%                  endfor -%}
+{%                      if 'sp-style' in ALL_vlan_info.data.mode_style -%}
+        interface ae3.3880;
+{%                      endif -%}
+{%          endif -%}
+{%  endfor -%}
+        routing-options {
+            multipath;
+            auto-export;
+            rib {{vrf_name}}.inet6.0 multipath;
+{%  set DEFAULT = [] %}
+{%  if vrf_name == 'DEFAULT' %}
+            interface-routes {
+                rib-group inet DEFAULT_to_OAM;
+            }
+{%  endif %}
+{%  set VPN_OAM = [] %}
+{%      if vrf_name == 'VPN_OAM' %}
+            interface-routes {
+                rib-group inet OAM_to_DEFAULT;
+            }
+{%      endif %}
+{%      if 'enable' in get_vrfs.data.vrf_leaking %}
+            interface-routes {
+                rib-group {
+{%          for vrf_list in get_vrfs.data.vrf_parent %}
+{%                  if loop.index == 1 %}
+                    inet {{ vrf_name }}_to_{{ vrf_list }}
+{%-                 endif -%}
+{%-                 if loop.index > 1 -%}
+                    -and-{{ vrf_list }}
+{%-                 endif -%}
+{%-         endfor -%};
+                }
+            }
+{%      endif %}  
+{%          if not dummy_ip %}
+            static {
+                route 172.16.0.12/32 discard;
+            }
+{%          elif dummy_ip %}
+            static {
+                route {{dummy_ip}} discard;
+            }
+{%          endif %}
+{%  if all_vlans|length -%}
+{%-     for get_vlans in all_vlans['groups'] -%}
+{%          if vrf_name == get_vlans.data.vrf_name -%}
+{%              set vlan_name = get_vlans['label']|join if get_vlans['label'] is iterable and get_vlans['label'] is not string else get_vlans['label'] -%}
+{%          set get_vlan = function.get_resource_value(resources, vlan_name, 'vlans', vlan_name) -%}
+{%          set get_vni = function.get_resource_value(resources, 'vni', 'vlans', vlan_name) -%}
+{%          set get_ipv4s = function.get_resource_value(resources, 'ipv4_address', 'vlans', vlan_name) -%}
+{%          set get_peers_ipv4s = function.get_resource_value(resources, 'peer_ipv4_address', 'vlans', vlan_name) -%}
+{%          set get_ipv6s = function.get_resource_value(resources, 'ipv6_address', 'vlans', vlan_name) -%}
+{%          set get_peers_ipv6s = function.get_resource_value(resources, 'peer_ipv6_address', 'vlans', vlan_name) -%}
+{%          set ALL_vlan_info = function.get_resource(resources,vlan_name, 'vlans') %}
+{%              if get_peers_ipv6s and get_vlans.data.static_route_irb == 'enable' -%}
+            rib {{get_vlans.data.vrf_name}}.inet6.0 {
+                static {
+                    route {{VRF_loopback_peer_ipv6}} {
+                        next-hop {{ get_peers_ipv6s | to_ip }};
+                        bfd-liveness-detection {
+                            minimum-interval {{get_vlans.data.bfd_minimum}};
+                            multiplier {{get_vlans.data.bfd_multiplier}};
+                        }
+                    }
+                }
+            }
+{%              endif -%} 
+{%                  if get_peers_ipv4s and get_vlans.data.static_route_irb == 'enable' -%}
+            static {
+                route {{VRF_loopback_peer}} {
+                    next-hop {{ get_peers_ipv4s | to_ip }};
+                    bfd-liveness-detection {
+                        minimum-interval {{get_vlans.data.bfd_minimum}};
+                        multiplier {{get_vlans.data.bfd_multiplier}};
+                    }
+                }
+            }
+{%                  endif -%} 
+{%          endif -%}
+{%-     endfor -%} 
+{%  endif %}
+        }
+        vrf-import vrf-{{vrf_name}}-import;
+        vrf-export vrf-{{vrf_name}}-export;
+        protocols {
+            evpn {
+                ip-prefix-routes {
+                    advertise direct-nexthop;
+                    encapsulation vxlan;
+                    vni {{VRF_id}};
+                    export type5_policy;
+                }
+            }
+            bgp {
+{% if VRF_loopback -%}
+{% if not VRF_loopback_peer -%}
+            {% do function.raise_error('Routing-instance requires the system loopback IP Peer address to be included in the loopbacks resource management') %}
+{% endif -%}
+                group loopback_bgp_{{vrf_name}} {
+                    type external;      
+                        multihop {
+                            ttl 5;
+                    }   
+                    local-address {{VRF_loopback|to_ip}};
+                    export {{vrf_name}}_ADV_DEFAULT_ROUTE;
+                    local-as {{ local_as }} loops 2;
+                    multipath;
+                    bfd-liveness-detection {
+                            minimum-interval {{bfd_minimum}};
+                                multiplier {{bfd_multiplier}};
+                    }
+                    neighbor  {{VRF_loopback_peer|to_ip}} {
+                        peer-as {{lopback_peer_as }};
+                    }
+                }
+{% endif -%}
+{% if all_vlans|length -%}
+{% for get_vlans in all_vlans['groups'] -%}
+{% if vrf_name == get_vlans.data.vrf_name -%}
+{% set vlan_name = get_vlans['label']|join if get_vlans['label'] is iterable and get_vlans['label'] is not string else get_vlans['label'] -%}
+{% set get_vlan = function.get_resource_value(resources, vlan_name, 'vlans', vlan_name) -%}
+{% set get_vni = function.get_resource_value(resources, 'vni', 'vlans', vlan_name) -%}
+{% set get_ipv4s = function.get_resource_value(resources, 'ipv4_address', 'vlans', vlan_name) -%}
+{% set get_peers_ipv4s = function.get_resource_value(resources, 'peer_ipv4_address', 'vlans', vlan_name) -%} 
+{% set ALL_vlan_info = function.get_resource(resources,vlan_name, 'vlans') -%}
+{% if get_peers_ipv4s and get_vlans.data.bgp_irb == 'enable' -%}
+                group {{vlan_name}} {
+                    type external;
+                        multipath {
+                            multiple-as;
+                        }
+{% if property_sets.bgp_vrf_prefix is defined -%}
+{% set export_state = namespace(printed=false) -%}
+{% for parent_interface, prefixs in function.sorted_dict(property_sets.get('bgp_vrf_prefix', {}).get(hostname, {})) -%}
+{% for prefix_list in prefixs.values()|sort(attribute='vxlan_id') -%}
+{% if get_vlans.data.vrf_name == prefix_list['vrf_name'] and not export_state.printed -%}
+                    export ADV_TO_{{get_vlans.data.vrf_name}};
+{% set export_state.printed = true -%}
+{% endif -%}
+{% endfor -%}
+{% endfor -%}
+{% endif -%}
+                    neighbor {{get_peers_ipv4s| to_ip }} {
+                        description "BGP {{hostname}} vrf {{get_vlans.data.vrf_name}} to {{vlan_name}}";
+                        local-address {{get_ipv4s| to_ip }};
+                            family inet {
+                                unicast;
+                        }
+                        peer-as {{get_vlans.data.peer_asn}};
+                        bfd-liveness-detection {
+                            minimum-interval {{get_vlans.data.bfd_minimum}};
+                                multiplier {{get_vlans.data.bfd_multiplier}};
+                        }
+                    }
+                }
+{% endif -%} 
+{% endif -%}
+{%- endfor -%} 
+{% endif %}
+            }
+        }
+    }
+{%          if loop.last %}
+}
+{%          endif %}
+{%      endfor %}   
+{%- endif -%}
+
+{% if 'mac-vrf' in  system_tags %}
+
+routing-instances {
+    evpn-1 {
+        instance-type mac-vrf;
+        protocols {
+            evpn {
+                encapsulation vxlan;
+                default-gateway no-gateway-community;
+                multicast-mode ingress-replication;
+                extended-vni-list all;
+{%- if all_vlans|length -%}
+    {%- for get_vlans in all_vlans['groups'] -%}
+        {% set vlan_name = get_vlans['label']|join if get_vlans['label'] is iterable and get_vlans['label'] is not string else get_vlans['label'] %}
+        {% if loop.first %}
+            vni-options {
+        {% endif %}
+{% set ALL_vlan_info = function.get_resource(resources,vlan_name,  'vlans') %}
+{% for resource in ALL_vlan_info.resources %}
+        {% if resource.get('value') and resource.get('label') == 'vni' %}
+        {% set vni_id = (resource['value']|int) %}
+                vni {{ vni_id }} {
+            {% for rt_res  in ALL_vlan_info.resources %}
+            {% if rt_res.get('value') and rt_res.get('label') == 'rt' %}
+            {% set rt = (rt_res['value']|int) %}
+                    vrf-target target:{{ overlay_asn }}:{{ rt }};
+            {% endif %}
+            {% endfor %}
+                    }
+        {% endif %}
+{% endfor %}
+    {% if loop.last %}
+                }
+    {% endif %}
+{%- endfor -%} 
+{% endif %}
+            }
+        }
+        vtep-source-interface lo0.0;
+        service-type vlan-aware;
+        route-distinguisher {{loopback_ipv4|to_network}}:7999;
+        vrf-target target:{{ overlay_asn }}:7999999;
+        {% for interface_name, iface in interfaces.items() %}
+            {% if'tagged_vlans' in iface.link_tags  or 'access' in iface.link_tags %}
+        interface {{interface_name}};
+            {% endif %}
+        {% endfor %}
+{%- if all_vlans|length -%}
+    {%- for get_vlans in all_vlans['groups'] -%}
+        {% set vlan_name = get_vlans['label']|join if get_vlans['label'] is iterable and get_vlans['label'] is not string else get_vlans['label'] %}
+    {% if loop.first %}
+        vlans {
+        {% endif %}
+{% set ALL_vlan_info = function.get_resource(resources,vlan_name,  'vlans') %}
+{% for resource  in ALL_vlan_info.resources %}
+{% if resource.get('value') and resource.get('label') == 'vni' %}
+{% set vni_id = (resource['value']|int) %}
+            bd-{{vni_id}} {
+            description {{vlan_name}};
+{% for vlan_res  in ALL_vlan_info.resources %}
+        {% if vlan_res.get('value') and vlan_res.get('label') == vlan_name %}
+        {% set vlan_id = (vlan_res['value']|int) %}
+            vlan-id {{vlan_id}};
+        {% endif %}
+{% endfor %}
+            vxlan {
+                vni {{vni_id}};
+                }
+{% set get_ipv4s = function.get_resource_value(resources, 'ipv4_address', 'vlans', vlan_name) %}
+{% set get_ipv6s = function.get_resource_value(resources, 'ipv6_address', 'vlans', vlan_name) %}
+{% if ALL_vlan_info.data.l3 == 'enable' and (get_ipv4s or get_ipv6s) %}
+            l3-interface irb.{{vni_id}};
+    {% endif %}
+            {% endif %}
+    {% endfor %}
+            }
+    {% if loop.last %}
+        }
+        {% endif %}
+{%- endfor -%} 
+{% endif %}
+    }
+}
+{% endif %}
