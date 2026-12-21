@@ -79,3 +79,14 @@ def test_active_blueprint_helper():
     assert is_active_blueprint("active")
     assert is_active_blueprint("Deployed")
     assert not is_active_blueprint("staging")
+
+
+def test_parse_json_encoded_markdown_table():
+    # apstra_mcp.get_bp wraps the markdown table with json.dumps, which
+    # produces a quoted string with escaped newlines.
+    raw = "✅ Retrieved 1 blueprints\n\n" + json.dumps(
+        "| ID | Label | Status |\n|---|---|---|\n| bp1 | test | created |\n"
+    )
+    result = parse_mcp_output(raw)
+    assert result.ok
+    assert result.data == [{"id": "bp1", "label": "test", "status": "created"}]

@@ -69,10 +69,15 @@ def parse_mcp_output(raw: str) -> MCPResult:
             return MCPResult(ok=True, message=message, data=None, raw=raw)
         try:
             data = json.loads(payload)
+            # get_bp returns a markdown table as a JSON-encoded string
+            # (format_success JSON-dumps the table string). Decode that one
+            # level further so callers receive structured rows.
+            if isinstance(data, str) and data.lstrip().startswith("|"):
+                data = _parse_markdown_table(data)
             return MCPResult(ok=True, message=message, data=data, raw=raw)
         except Exception:
             pass
-        if payload.startswith("|"):
+        if payload.lstrip().startswith("|"):
             rows = _parse_markdown_table(payload)
             return MCPResult(ok=True, message=message, data=rows, raw=raw)
         return MCPResult(ok=True, message=message, data=payload, raw=raw)

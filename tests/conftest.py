@@ -138,9 +138,11 @@ def fake_apstra(monkeypatch):
 
     blueprint_table = (
         "✅ Retrieved 2 blueprints\n\n"
-        "| ID | Label | Status |\n|---|---|---|\n"
-        "| bp1 | Fabric A | active |\n"
-        "| bp2 | Fabric B | staging |\n"
+        + _json.dumps(
+            "| ID | Label | Status |\n|---|---|---|\n"
+            "| bp1 | Fabric A | active |\n"
+            "| bp2 | Fabric B | staging |\n"
+        )
     )
     devices = {
         "items": [
